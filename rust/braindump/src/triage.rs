@@ -33,17 +33,23 @@ pub async fn extract(
 }
 
 pub fn fallback(raw_dump: &str, limit: usize) -> Vec<TaskDraft> {
-    raw_dump
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-        .take(limit)
-        .map(|line| TaskDraft {
-            title: line.trim().to_string(),
-            first_micro_step: line.trim().to_string(),
+    let mut out = Vec::new();
+    for line in raw_dump.lines() {
+        let cleaned = line.trim().trim_start_matches(['-', '*', ' ']).trim();
+        if cleaned.is_empty() {
+            continue;
+        }
+        out.push(TaskDraft {
+            title: cleaned.to_string(),
+            first_micro_step: cleaned.to_string(),
             estimated_minutes: 15,
             energy_required: "medium".to_string(),
-        })
-        .collect()
+        });
+        if out.len() >= limit {
+            break;
+        }
+    }
+    out
 }
 
 pub async fn extract_or_fallback(
