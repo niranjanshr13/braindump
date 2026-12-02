@@ -113,6 +113,7 @@ pub async fn evaluate(cfg: &LlmConfig, raw_dump: &str, context: &Value) -> Resul
             {"role": "user", "content": format!("User Context: {}\n\nThought Dump: {}", context, raw_dump)},
         ],
         "temperature": 0.2,
+        "response_format": {"type": "json_object"},
     });
     let content = chat_content(cfg, &payload).await?;
     serde_json::from_str(&content).map_err(|e| format!("model content was not valid JSON: {e}"))
