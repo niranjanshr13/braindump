@@ -290,6 +290,111 @@ async fn create_task(
     ))
 }
 
+#[derive(Deserialize)]
+struct ImageCreate {
+    /// Full data URI (`data:image/png;base64,...`) or bare base64.
+    image: Option<String>,
+    /// Bare base64, when `image` is not used.
+    image_base64: Option<String>,
+    /// Declared media type for `image_base64`; sniffed bytes win.
+    media_type: Option<String>,
+}
+
+/// Decoded-photo size cap. A phone photo is a few MB; anything past
+/// this is not a note.
+const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+
+fn sniff_media_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF8") {
+        Some("image/gif")
+    } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+/// Normalise the accepted image inputs into one data URI for the
+/// vision call. The bytes are decoded and sniffed, never trusted
+/// from the declared type alone.
+fn image_data_uri(payload: &ImageCreate) -> Result<String, (StatusCode, Json<Value>)> {
+    let bad = |detail: &str| err(StatusCode::BAD_REQUEST, detail);
+    let raw = payload
+        .image
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| payload.image_base64.clone().filter(|s| !s.trim().is_empty()))
+        .ok_or_else(|| bad("Provide an image (data URI or base64)"))?;
+    let raw = raw.trim();
+    let (declared, b64) = match raw.strip_prefix("data:") {
+        Some(rest) => {
+            let (meta, data) = rest
+                .split_once(',')
+                .ok_or_else(|| bad("Malformed data URI"))?;
+            let media = meta.trim_end_matches(";base64").trim().to_string();
+            (Some(media), data)
+        }
+        None => (payload.media_type.clone(), raw),
+    };
+    let b64_clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&b64_clean)
+        .map_err(|_| bad("Image was not valid base64"))?;
+    if bytes.is_empty() {
+        return Err(bad("Image was empty"));
+    }
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(bad("Image is larger than 10 MB"));
+    }
+    let media = sniff_media_type(&bytes)
+        .map(|s| s.to_string())
+        .or(declared)
+        .filter(|m| m.starts_with("image/"))
+        .ok_or_else(|| bad("Could not tell what image format that is"))?;
+    Ok(format!("data:{media};base64,{b64_clean}"))
+}
+
+/// Photo intake: vision model transcribes the note verbatim, then
+/// the transcription goes through the ordinary dump path. No
+/// readable tasks in the photo is a clear 400, never an invention.
+async fn create_task_from_image(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(payload): Json<ImageCreate>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    let data_uri = image_data_uri(&payload)?;
+    let transcription = match llm::transcribe_image(&state.llm, &data_uri).await {
+        Ok(Some(text)) => text,
+        Ok(None) => {
+            return Err(err(
+                StatusCode::BAD_REQUEST,
+                "No readable tasks in that image. Nothing was filed.",
+            ));
+        }
+        Err(e) => {
+            eprintln!("image intake: vision call failed: {e}");
+            return Err(err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The vision engine could not read this image. Nothing was filed.",
+            ));
+        }
+    };
+    let (status, mut body) = file_dump(&state, &headers, "", &transcription, "").await?;
+    if let Some(obj) = body.as_object_mut() {
+        obj.insert("source".to_string(), json!("image"));
+        obj.insert("transcription".to_string(), json!(transcription));
+        obj.insert(
+            "vision_model".to_string(),
+            json!(state.llm.vision_model.clone()),
+        );
+    }
+    Ok((status, Json(body)))
+}
+
 async fn complete_task(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -537,6 +642,10 @@ async fn main() {
         .route("/api/v1/health", get(health))
         .route("/api/v1/focus", get(read_focus))
         .route("/api/v1/tasks", post(create_task))
+        .route(
+            "/api/v1/tasks/image",
+            post(create_task_from_image).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),
+        )
         .route("/api/v1/tasks/{id}/complete", post(complete_task))
         .route("/api/v1/tasks/{id}/skip", post(skip_task))
         .with_state(state.clone());

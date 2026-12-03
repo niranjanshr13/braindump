@@ -118,3 +118,48 @@ pub async fn evaluate(cfg: &LlmConfig, raw_dump: &str, context: &Value) -> Resul
     let content = chat_content(cfg, &payload).await?;
     serde_json::from_str(&content).map_err(|e| format!("model content was not valid JSON: {e}"))
 }
+
+/// What the vision model must answer when a photo holds no readable
+/// task text. A sentinel, not an empty reply, so "the model looked
+/// and found nothing" is never confused with "the model said nothing".
+pub const NO_TASKS_SENTINEL: &str = "NO_TASKS";
+
+/// Transcription contract for photo intake: verbatim only. The vision
+/// model is never asked to extract, order, or summarise — that stays
+/// with the text triage path, so a photo goes through exactly the
+/// same guards as a typed dump.
+pub const TRANSCRIBE_PROMPT: &str = "\
+You are transcribing a photo of a note for a task-capture app. \
+Transcribe every piece of task-like text in the image verbatim, \
+one item per line, exactly as written. Do not add, complete, \
+rephrase, summarise, or invent anything. Ignore titles, dates, \
+and decorations. If the image contains no readable task-like \
+text, reply with exactly: NO_TASKS";
+
+/// Send one photo to the vision model and get its verbatim
+/// transcription back. `data_uri` is a full `data:image/...;base64,..`
+/// URI (OpenAI-style image content, which Lemonade's chat route
+/// accepts for vision recipes).
+///
+/// Ok(Some(text)) — at least one line of task text was read.
+/// Ok(None) — the model answered with the sentinel (or nothing):
+///   the photo holds no readable tasks. Callers must file nothing.
+/// Err — the call itself failed.
+pub async fn transcribe_image(cfg: &LlmConfig, data_uri: &str) -> Result<Option<String>, String> {
+    let payload = json!({
+        "model": cfg.vision_model,
+        "messages": [
+            {"role": "user", "content": [
+                {"type": "text", "text": TRANSCRIBE_PROMPT},
+                {"type": "image_url", "image_url": {"url": data_uri}},
+            ]},
+        ],
+        "temperature": 0.1,
+    });
+    let content = chat_content(cfg, &payload).await?;
+    let text = content.trim().to_string();
+    if text.is_empty() || text == NO_TASKS_SENTINEL {
+        return Ok(None);
+    }
+    Ok(Some(text))
+}
