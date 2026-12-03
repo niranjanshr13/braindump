@@ -55,6 +55,9 @@ fn normalise_one(item: &Value) -> Option<TaskDraft> {
     if step.is_empty() || title.is_empty() {
         return None;
     }
+    if fold(&step) == fold(&title) {
+        return None;
+    }
     let minutes = match obj.get("estimated_minutes") {
         Some(Value::Number(n)) => n
             .as_i64()
