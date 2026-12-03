@@ -317,3 +317,18 @@ const GREETINGS: [&str; 36] = [
     "how are you", "how are u", "how r u", "whats up", "what's up",
 ];
 
+/// Drop entries whose title is already live for this user, so a
+/// re-sent task is recognised instead of re-filed as a twin.
+pub fn dedupe_against_existing(
+    entries: Vec<TaskDraft>,
+    existing_titles: &[String],
+) -> Vec<TaskDraft> {
+    let seen: Vec<String> = existing_titles
+        .iter()
+        .map(|t| fold(t.trim()))
+        .collect();
+    entries
+        .into_iter()
+        .filter(|e| !seen.contains(&fold(e.title.trim())))
+        .collect()
+}
