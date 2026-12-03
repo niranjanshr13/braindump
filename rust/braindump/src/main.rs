@@ -290,6 +290,66 @@ async fn create_task(
     ))
 }
 
+async fn complete_task(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let user = user_id(&headers);
+    let context = context_from(&headers);
+    let mut store = state.store.lock().unwrap();
+    match store.complete(&user, id) {
+        Ok((task, next, already)) => Ok(Json(json!({
+            "task": task.out(),
+            "next_task": next.as_ref().map(|t| t.out()),
+            "queued_backlog_count": store.reserve_count(&user),
+            "already_completed": already,
+            "rhythm": context,
+        }))),
+        Err(msg) => {
+            let status = if msg == "task not found" {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            Err(err(status, &msg))
+        }
+    }
+}
+
+async fn skip_task(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let user = user_id(&headers);
+    let mode = params
+        .get("mode")
+        .map(|s| s.as_str())
+        .filter(|m| *m == "archive" || *m == "reserve")
+        .unwrap_or("reserve")
+        .to_string();
+    let mut store = state.store.lock().unwrap();
+    match store.skip(&user, id, &mode) {
+        Ok((task, next, already_archived)) => Ok(Json(json!({
+            "task": task.out(),
+            "next_task": next.as_ref().map(|t| t.out()),
+            "queued_backlog_count": store.reserve_count(&user),
+            "already_archived": already_archived,
+            "mode": mode,
+        }))),
+        Err(msg) => {
+            let status = if msg == "task not found" {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            Err(err(status, &msg))
+        }
+    }
+}
+
 async fn run_demo(dump: &str) {
     let cfg = LlmConfig::from_env();
     let context = json!({"available_minutes": 30, "energy": "medium", "time_of_day": "afternoon"});
@@ -349,6 +409,8 @@ async fn main() {
         .route("/api/v1/health", get(health))
         .route("/api/v1/focus", get(read_focus))
         .route("/api/v1/tasks", post(create_task))
+        .route("/api/v1/tasks/{id}/complete", post(complete_task))
+        .route("/api/v1/tasks/{id}/skip", post(skip_task))
         .with_state(state.clone());
     let port: u16 = std::env::var("PORT")
         .ok()
