@@ -350,6 +350,133 @@ async fn skip_task(
     }
 }
 
+const INDEX_HTML: &str = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BrainDump — one physical next step, on-device</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 40rem; padding: 0 1rem; background: #0d1117; color: #e6edf3; }
+  h1 { font-size: 1.4rem; } .sub { color: #8b949e; margin-bottom: 1.5rem; }
+  textarea { width: 100%; min-height: 7rem; background: #161b22; color: #e6edf3; border: 1px solid #30363d; border-radius: 8px; padding: .6rem; }
+  .row { display: flex; gap: .5rem; margin: .6rem 0; align-items: center; }
+  input, select { background: #161b22; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: .35rem; }
+  button { background: #ed1c24; color: white; border: 0; border-radius: 8px; padding: .6rem 1.1rem; font-weight: 600; cursor: pointer; }
+  button.ghost { background: #21262d; }
+  .card { border: 1px solid #30363d; border-radius: 12px; padding: 1.2rem; margin-top: 1.5rem; background: #161b22; }
+  .step { font-size: 1.25rem; line-height: 1.4; }
+  .meta { color: #8b949e; margin-top: .5rem; }
+  .reserve { color: #8b949e; margin-top: 1rem; }
+  #status { color: #d29922; min-height: 1.2em; }
+</style>
+</head>
+<body>
+<h1>BrainDump</h1>
+<div class="sub">Dump everything. See one physical next step. The model runs on this machine via Lemonade by AMD — nothing leaves the device.</div>
+<textarea id="dump" placeholder="ok so this week is a mess…"></textarea>
+<div class="row">
+  <label>Minutes <input id="minutes" type="number" value="30" min="1" style="width:5rem"></label>
+  <label>Energy
+    <select id="energy"><option>low</option><option selected>medium</option><option>high</option></select>
+  </label>
+  <button id="send">SEND</button>
+</div>
+<div class="row">
+  <label>Photo of a note <input id="photo" type="file" accept="image/*"></label>
+  <button id="sendphoto" class="ghost">FILE PHOTO</button>
+  <span class="meta">…or paste / drop an image anywhere on this page.</span>
+</div>
+<div id="status"></div>
+<div class="card" id="card" hidden>
+  <div class="step" id="step"></div>
+  <div class="meta" id="meta"></div>
+  <div class="row">
+    <button id="done">DONE</button>
+    <button id="skip" class="ghost">SKIP</button>
+  </div>
+</div>
+<div class="reserve" id="reserve"></div>
+<script>
+const H = () => ({'Content-Type': 'application/json', 'X-Phone-Number': 'web-demo',
+  'X-Available-Minutes': document.getElementById('minutes').value,
+  'X-Energy': document.getElementById('energy').value});
+let activeId = null;
+function show(task, reserve) {
+  const card = document.getElementById('card');
+  if (!task) { card.hidden = true; activeId = null; }
+  else {
+    card.hidden = false; activeId = task.id;
+    document.getElementById('step').textContent = task.first_micro_step || task.title;
+    document.getElementById('meta').textContent =
+      task.title + ' · ~' + task.estimated_minutes + ' min · ' + task.energy_required + ' energy';
+  }
+  document.getElementById('reserve').textContent =
+    reserve > 0 ? reserve + ' more in the reserve — hidden, on purpose.' : '';
+}
+async function refresh() {
+  const r = await fetch('/api/v1/focus', {headers: H()});
+  const d = await r.json(); show(d.selected_task, d.queued_backlog_count);
+}
+document.getElementById('send').onclick = async () => {
+  const st = document.getElementById('status');
+  st.textContent = 'EXTRACTING… (local model, give it a few seconds)';
+  const r = await fetch('/api/v1/tasks', {method: 'POST', headers: H(),
+    body: JSON.stringify({dump: document.getElementById('dump').value})});
+  const d = await r.json();
+  if (!r.ok) { st.textContent = d.detail || 'Nothing filed.'; return; }
+  st.textContent = 'FILED · ' + d.filed_count + ' TASKS';
+  show(d.active_task, d.queued_backlog_count);
+};
+async function sendImage(file) {
+  if (!file) return;
+  const st = document.getElementById('status');
+  st.textContent = 'READING PHOTO… (local vision model, this can take a minute)';
+  const dataUrl = await new Promise((res, rej) => {
+    const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej;
+    fr.readAsDataURL(file);
+  });
+  const r = await fetch('/api/v1/tasks/image', {method: 'POST', headers: H(),
+    body: JSON.stringify({image: dataUrl})});
+  const d = await r.json();
+  if (!r.ok) { st.textContent = d.detail || 'Nothing filed.'; return; }
+  st.textContent = 'FILED FROM PHOTO · ' + d.filed_count + ' TASKS';
+  show(d.active_task, d.queued_backlog_count);
+}
+document.getElementById('sendphoto').onclick = () =>
+  sendImage(document.getElementById('photo').files[0]);
+document.addEventListener('paste', (e) => {
+  for (const item of e.clipboardData.items) {
+    if (item.type.startsWith('image/')) { sendImage(item.getAsFile()); return; }
+  }
+});
+document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  for (const f of e.dataTransfer.files) {
+    if (f.type.startsWith('image/')) { sendImage(f); return; }
+  }
+});
+document.getElementById('done').onclick = async () => {
+  if (activeId == null) return;
+  const r = await fetch('/api/v1/tasks/' + activeId + '/complete', {method: 'POST', headers: H()});
+  const d = await r.json(); show(d.next_task, d.queued_backlog_count);
+};
+document.getElementById('skip').onclick = async () => {
+  if (activeId == null) return;
+  const r = await fetch('/api/v1/tasks/' + activeId + '/skip', {method: 'POST', headers: H()});
+  const d = await r.json(); show(d.next_task, d.queued_backlog_count);
+};
+refresh();
+</script>
+</body>
+</html>
+"#;
+
+async fn index() -> Html<&'static str> {
+    Html(INDEX_HTML)
+}
+
 async fn run_demo(dump: &str) {
     let cfg = LlmConfig::from_env();
     let context = json!({"available_minutes": 30, "energy": "medium", "time_of_day": "afternoon"});
@@ -406,6 +533,7 @@ async fn main() {
         llm: LlmConfig::from_env(),
     });
     let app = Router::new()
+        .route("/", get(index))
         .route("/api/v1/health", get(health))
         .route("/api/v1/focus", get(read_focus))
         .route("/api/v1/tasks", post(create_task))
