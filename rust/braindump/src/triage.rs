@@ -317,6 +317,18 @@ const GREETINGS: [&str; 36] = [
     "how are you", "how are u", "how r u", "whats up", "what's up",
 ];
 
+/// True when the message is only a greeting, never a task. Matching is
+/// deliberately narrow: the whole message must be a greeting, so a
+/// greeting followed by a real request still triages normally.
+pub fn is_greeting(raw_dump: &str) -> bool {
+    let text = fold(raw_dump.trim());
+    let stripped = text.trim_end_matches(|c: char| {
+        matches!(c, '!' | '.' | ',' | '?' | '\u{2026}') || c.is_whitespace()
+    });
+    let collapsed = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+    !collapsed.is_empty() && GREETINGS.contains(&collapsed.as_str())
+}
+
 /// Drop entries whose title is already live for this user, so a
 /// re-sent task is recognised instead of re-filed as a twin.
 pub fn dedupe_against_existing(
