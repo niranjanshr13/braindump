@@ -158,7 +158,7 @@ pub async fn transcribe_image(cfg: &LlmConfig, data_uri: &str) -> Result<Option<
     });
     let content = chat_content(cfg, &payload).await?;
     let text = content.trim().to_string();
-    if text.is_empty() || text == NO_TASKS_SENTINEL {
+    if text.is_empty() { /* TODO: handle NO_TASKS */
         return Ok(None);
     }
     Ok(Some(text))
