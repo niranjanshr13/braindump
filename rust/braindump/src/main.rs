@@ -322,16 +322,40 @@ fn sniff_media_type(bytes: &[u8]) -> Option<&'static str> {
 /// vision call. The bytes are decoded and sniffed, never trusted
 /// from the declared type alone.
 fn image_data_uri(payload: &ImageCreate) -> Result<String, (StatusCode, Json<Value>)> {
+    let bad = |detail: &str| err(StatusCode::BAD_REQUEST, detail);
     let raw = payload
         .image
         .clone()
-        .or_else(|| payload.image_base64.clone())
-        .ok_or_else(|| err(StatusCode::BAD_REQUEST, "Provide an image"))?;
-    if raw.starts_with("data:image/") {
-        Ok(raw)
-    } else {
-        Ok(format!("data:image/png;base64,{raw}"))
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| payload.image_base64.clone().filter(|s| !s.trim().is_empty()))
+        .ok_or_else(|| bad("Provide an image (data URI or base64)"))?;
+    let raw = raw.trim();
+    let (declared, b64) = match raw.strip_prefix("data:") {
+        Some(rest) => {
+            let (meta, data) = rest
+                .split_once(',')
+                .ok_or_else(|| bad("Malformed data URI"))?;
+            let media = meta.trim_end_matches(";base64").trim().to_string();
+            (Some(media), data)
+        }
+        None => (payload.media_type.clone(), raw),
+    };
+    let b64_clean: String = b64.chars().filter(|c| !c.is_whitespace()).collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&b64_clean)
+        .map_err(|_| bad("Image was not valid base64"))?;
+    if bytes.is_empty() {
+        return Err(bad("Image was empty"));
     }
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(bad("Image is larger than 10 MB"));
+    }
+    let media = sniff_media_type(&bytes)
+        .map(|s| s.to_string())
+        .or(declared)
+        .filter(|m| m.starts_with("image/"))
+        .ok_or_else(|| bad("Could not tell what image format that is"))?;
+    Ok(format!("data:{media};base64,{b64_clean}"))
 }
 
 /// Photo intake: vision model transcribes the note verbatim, then
