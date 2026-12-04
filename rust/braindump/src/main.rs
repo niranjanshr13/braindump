@@ -395,6 +395,39 @@ async fn create_task_from_image(
     Ok((status, Json(body)))
 }
 
+async fn derive_step(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<u64>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let user = user_id(&headers);
+    let context = context_from(&headers);
+    let task = {
+        let store = state.store.lock().unwrap();
+        store.get_owned(&user, id)
+    }
+    .ok_or_else(|| err(StatusCode::NOT_FOUND, "task not found"))?;
+    if task.status == TaskStatus::Archived {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "Archived tasks cannot be revised",
+        ));
+    }
+    let derived = triage::triage_head(&state.llm, &task.title, &context)
+        .await
+        .ok_or_else(|| {
+            err(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The engine did not return a first step",
+            )
+        })?;
+    let mut store = state.store.lock().unwrap();
+    let updated = store
+        .update_from_draft(id, &derived)
+        .ok_or_else(|| err(StatusCode::NOT_FOUND, "task not found"))?;
+    Ok(Json(updated.out()))
+}
+
 async fn complete_task(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -646,6 +679,7 @@ async fn main() {
             "/api/v1/tasks/image",
             post(create_task_from_image).layer(DefaultBodyLimit::max(24 * 1024 * 1024)),
         )
+        .route("/api/v1/tasks/{id}/derive", post(derive_step))
         .route("/api/v1/tasks/{id}/complete", post(complete_task))
         .route("/api/v1/tasks/{id}/skip", post(skip_task))
         .with_state(state.clone());
