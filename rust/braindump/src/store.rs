@@ -71,7 +71,7 @@ impl Store {
             if let Ok(text) = std::fs::read_to_string(path) {
                 if let Ok(snap) = serde_json::from_str::<Snapshot>(&text) {
                     store.tasks = snap.tasks;
-                    store.next_id = snap.next_id;
+                    store.next_id = snap.next_id.max(1);
                 }
             }
         }
