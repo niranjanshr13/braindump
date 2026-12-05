@@ -100,7 +100,7 @@ impl Store {
     pub fn reserve_count(&self, user: &str) -> usize {
         self.tasks
             .iter()
-            .filter(|t| t.user == user && t.status != TaskStatus::Archived)
+            .filter(|t| t.user == user && t.status == TaskStatus::Queued)
             .count()
     }
 
@@ -146,7 +146,7 @@ impl Store {
             filed.push(task);
         }
         let mut activated = false;
-        if self.get_active(user).is_none() {
+        if true {
             if let Some(first) = filed.first() {
                 let id = first.id;
                 self.set_status(id, TaskStatus::InProgress);
