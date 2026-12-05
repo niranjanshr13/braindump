@@ -345,3 +345,109 @@ pub fn dedupe_against_existing(
         .filter(|e| !seen.contains(&fold(e.title.trim())))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn draft(title: &str, step: &str) -> Value {
+        json!({
+            "title": title,
+            "first_micro_step": step,
+            "estimated_minutes": 15,
+            "energy_required": "medium",
+        })
+    }
+
+    #[test]
+    fn normalises_energy_case_and_whitespace() {
+        let result = json!({"tasks": [
+            {"title": "Call the dentist", "first_micro_step": "Open contacts", "energy_required": " HIGH "},
+            {"title": "Read the letter", "first_micro_step": "Open the envelope", "energy_required": "Low"},
+            {"title": "Sort the mail", "first_micro_step": "Pick up the stack", "energy_required": "exhausting"},
+        ]});
+        let tasks = normalise(&result, 20);
+        assert_eq!(tasks[0].energy_required, "high");
+        assert_eq!(tasks[1].energy_required, "low");
+        assert_eq!(tasks[2].energy_required, "medium");
+    }
+
+    #[test]
+    fn caps_title_and_step_lengths() {
+        let long_title = "t".repeat(MAX_TITLE_CHARS + 20);
+        let long_step = "s".repeat(MAX_STEP_CHARS + 20);
+        let result = json!({"tasks": [draft(&long_title, &long_step)]});
+        let tasks = normalise(&result, 20);
+        assert_eq!(tasks[0].title.chars().count(), MAX_TITLE_CHARS);
+        assert_eq!(tasks[0].first_micro_step.chars().count(), MAX_STEP_CHARS);
+    }
+
+    #[test]
+    fn rejects_empty_and_restated_steps() {
+        let result = json!({"tasks": [
+            draft("Call the dentist", "call the dentist"),
+            draft("Send the deposit", ""),
+            draft("Order a gift", "Open the shop"),
+        ]});
+        let tasks = normalise(&result, 20);
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].title, "Order a gift");
+    }
+
+    #[test]
+    fn dedupes_within_one_dump() {
+        let result = json!({"tasks": [
+            draft("Call the dentist", "Open contacts"),
+            draft("CALL THE DENTIST", "Dial the number"),
+        ]});
+        assert_eq!(normalise(&result, 20).len(), 1);
+    }
+
+    #[test]
+    fn fallback_caps_step_length() {
+        let dump = format!("Call the dentist about the crown. {}", "x".repeat(300));
+        let tasks = fallback(&dump, 20);
+        assert!(!tasks.is_empty());
+        for task in tasks {
+            assert!(task.title.chars().count() <= MAX_TITLE_CHARS);
+            assert!(task.first_micro_step.chars().count() <= MAX_STEP_CHARS);
+        }
+    }
+
+    #[test]
+    fn fallback_splits_a_wall_of_text_into_sentences() {
+        let tasks = fallback("Call the dentist. Send the deposit. Order a gift.", 20);
+        assert_eq!(tasks.len(), 3);
+        assert_eq!(tasks[0].title, "Call the dentist.");
+    }
+
+    #[test]
+    fn greeting_matching_is_narrow() {
+        assert!(is_greeting("  hello!  "));
+        assert!(is_greeting("Good morning."));
+        assert!(!is_greeting("hello, call the dentist"));
+        assert!(!is_greeting(""));
+    }
+
+    #[test]
+    fn dedupes_against_live_titles_case_insensitively() {
+        let entries = vec![
+            TaskDraft {
+                title: "Call the dentist".to_string(),
+                first_micro_step: "Open contacts".to_string(),
+                estimated_minutes: 15,
+                energy_required: "medium".to_string(),
+            },
+            TaskDraft {
+                title: "Send the deposit".to_string(),
+                first_micro_step: "Open the bank app".to_string(),
+                estimated_minutes: 15,
+                energy_required: "medium".to_string(),
+            },
+        ];
+        let kept = dedupe_against_existing(entries, &["CALL THE DENTIST".to_string()]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].title, "Send the deposit");
+    }
+}
