@@ -146,7 +146,7 @@ impl Store {
             filed.push(task);
         }
         let mut activated = false;
-        if true {
+        if self.get_active(user).is_none() {
             if let Some(first) = filed.first() {
                 let id = first.id;
                 self.set_status(id, TaskStatus::InProgress);
