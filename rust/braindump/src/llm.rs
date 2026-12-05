@@ -124,6 +124,20 @@ pub async fn evaluate(cfg: &LlmConfig, raw_dump: &str, context: &Value) -> Resul
 /// and found nothing" is never confused with "the model said nothing".
 pub const NO_TASKS_SENTINEL: &str = "NO_TASKS";
 
+/// True when the vision model's reply is the no-tasks sentinel, allowing
+/// for the punctuation, spacing, and casing drift small models produce.
+fn is_no_tasks_reply(text: &str) -> bool {
+    let normalized: String = text
+        .trim()
+        .trim_end_matches(|c: char| matches!(c, '.' | '!' | '?' | ':' | ';'))
+        .trim()
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .flat_map(|c| c.to_uppercase())
+        .collect();
+    normalized == NO_TASKS_SENTINEL
+}
+
 /// Transcription contract for photo intake: verbatim only. The vision
 /// model is never asked to extract, order, or summarise — that stays
 /// with the text triage path, so a photo goes through exactly the
@@ -158,7 +172,7 @@ pub async fn transcribe_image(cfg: &LlmConfig, data_uri: &str) -> Result<Option<
     });
     let content = chat_content(cfg, &payload).await?;
     let text = content.trim().to_string();
-    if text.is_empty() { /* TODO: handle NO_TASKS */
+    if text.is_empty() || is_no_tasks_reply(&text) {
         return Ok(None);
     }
     Ok(Some(text))

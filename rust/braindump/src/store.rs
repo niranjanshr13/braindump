@@ -100,7 +100,7 @@ impl Store {
     pub fn reserve_count(&self, user: &str) -> usize {
         self.tasks
             .iter()
-            .filter(|t| t.user == user && t.status == TaskStatus::Queued)
+            .filter(|t| t.user == user && t.status != TaskStatus::Archived)
             .count()
     }
 
