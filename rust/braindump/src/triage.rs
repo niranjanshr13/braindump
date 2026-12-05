@@ -282,7 +282,7 @@ pub fn fallback(raw_dump: &str, limit: usize) -> Vec<TaskDraft> {
         seen.push(key);
         tasks.push(TaskDraft {
             title,
-            first_micro_step: chunk.trim().to_string(),
+            first_micro_step: clean(Some(&Value::String(chunk.clone())), MAX_STEP_CHARS),
             estimated_minutes: minutes_for(&chunk),
             energy_required: energy_for(&chunk).to_string(),
         });
