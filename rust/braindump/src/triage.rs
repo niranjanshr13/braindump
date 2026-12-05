@@ -69,17 +69,18 @@ fn normalise_one(item: &Value) -> Option<TaskDraft> {
     let energy_raw = obj
         .get("energy_required")
         .and_then(|v| v.as_str())
-        .unwrap_or("medium");
-    let energy = if ENERGY_LEVELS.contains(&energy_raw) {
+        .map(|s| s.trim().to_lowercase())
+        .unwrap_or_else(|| "medium".to_string());
+    let energy = if ENERGY_LEVELS.contains(&energy_raw.as_str()) {
         energy_raw
     } else {
-        "medium"
+        "medium".to_string()
     };
     Some(TaskDraft {
         title,
         first_micro_step: step,
         estimated_minutes: if minutes > 0 { minutes } else { 15 },
-        energy_required: energy.to_string(),
+        energy_required: energy,
     })
 }
 
