@@ -177,3 +177,28 @@ pub async fn transcribe_image(cfg: &LlmConfig, data_uri: &str) -> Result<Option<
     }
     Ok(Some(text))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_sentinel_variants() {
+        for reply in [
+            "NO_TASKS",
+            " NO_TASKS. ",
+            "no_tasks!",
+            "No Tasks",
+            "NO-TASKS",
+            "no_tasks:",
+        ] {
+            assert!(is_no_tasks_reply(reply), "should recognize {reply:?}");
+        }
+    }
+
+    #[test]
+    fn real_transcription_is_not_the_sentinel() {
+        assert!(!is_no_tasks_reply("Call the dentist."));
+        assert!(!is_no_tasks_reply("NO_TASKS then call the dentist"));
+    }
+}
