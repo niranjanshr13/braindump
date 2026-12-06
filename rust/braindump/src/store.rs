@@ -252,3 +252,88 @@ impl Store {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft(title: &str) -> TaskDraft {
+        TaskDraft {
+            title: title.to_string(),
+            first_micro_step: format!("Start {title}"),
+            estimated_minutes: 15,
+            energy_required: "medium".to_string(),
+        }
+    }
+
+    fn store() -> Store {
+        Store {
+            tasks: Vec::new(),
+            next_id: 1,
+            file: None,
+        }
+    }
+
+    #[test]
+    fn first_filed_task_activates_and_rest_wait_in_reserve() {
+        let mut store = store();
+        let (filed, active, activated) =
+            store.persist_filed("demo", vec![draft("one"), draft("two"), draft("three")]);
+        assert_eq!(filed.len(), 3);
+        assert!(activated);
+        assert_eq!(active.unwrap().title, "one");
+        assert_eq!(store.reserve_count("demo"), 2);
+        assert_eq!(store.get_active("demo").unwrap().title, "one");
+    }
+
+    #[test]
+    fn a_new_dump_never_yanks_the_active_task() {
+        let mut store = store();
+        store.persist_filed("demo", vec![draft("one")]);
+        let (_, active, activated) = store.persist_filed("demo", vec![draft("two")]);
+        assert!(!activated);
+        assert_eq!(active.unwrap().title, "one");
+        assert_eq!(store.reserve_count("demo"), 1);
+    }
+
+    #[test]
+    fn completing_active_promotes_the_next_in_order() {
+        let mut store = store();
+        store.persist_filed("demo", vec![draft("one"), draft("two"), draft("three")]);
+        let (task, next, already) = store.complete("demo", 1).unwrap();
+        assert_eq!(task.status, TaskStatus::Completed);
+        assert!(!already);
+        assert_eq!(next.unwrap().title, "two");
+        assert_eq!(store.reserve_count("demo"), 1);
+    }
+
+    #[test]
+    fn archiving_active_promotes_the_next_and_hides_archived() {
+        let mut store = store();
+        store.persist_filed("demo", vec![draft("one"), draft("two")]);
+        let (task, next, already) = store.skip("demo", 1, "archive").unwrap();
+        assert_eq!(task.status, TaskStatus::Archived);
+        assert!(!already);
+        assert_eq!(next.unwrap().title, "two");
+        assert_eq!(store.reserve_count("demo"), 0);
+    }
+
+    #[test]
+    fn reserve_skip_does_not_re_activate_the_skipped_task() {
+        let mut store = store();
+        store.persist_filed("demo", vec![draft("one"), draft("two")]);
+        let (task, next, _) = store.skip("demo", 1, "reserve").unwrap();
+        assert_eq!(task.status, TaskStatus::Queued);
+        assert_eq!(next.unwrap().title, "two");
+        assert_eq!(store.get_active("demo").unwrap().title, "two");
+    }
+
+    #[test]
+    fn tasks_are_scoped_to_their_user() {
+        let mut store = store();
+        store.persist_filed("alice", vec![draft("alice task")]);
+        assert!(store.get_active("bob").is_none());
+        assert_eq!(store.reserve_count("bob"), 0);
+        assert_eq!(store.get_active("alice").unwrap().title, "alice task");
+    }
+}
