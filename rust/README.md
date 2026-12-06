@@ -77,3 +77,5 @@ from the local clock. Identity seam: the `X-Phone-Number` header, defaulting to 
 | `POST /api/v1/tasks/{id}/derive` | Re-derive a first step for a task that has none |
 | `POST /api/v1/tasks/{id}/complete` | Mark done, surface the next |
 | `POST /api/v1/tasks/{id}/skip?mode=reserve\|archive` | Move out of rotation |
+
+TODO: final proofread before submission.
