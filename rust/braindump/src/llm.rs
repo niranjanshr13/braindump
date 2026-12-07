@@ -132,10 +132,10 @@ fn is_no_tasks_reply(text: &str) -> bool {
         .trim_end_matches(|c: char| matches!(c, '.' | '!' | '?' | ':' | ';'))
         .trim()
         .chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
+        .filter(|c| !c.is_whitespace() && *c != '-' && *c != '_')
         .flat_map(|c| c.to_uppercase())
         .collect();
-    normalized == NO_TASKS_SENTINEL
+    normalized == NO_TASKS_SENTINEL.replace('_', "")
 }
 
 /// Transcription contract for photo intake: verbatim only. The vision
